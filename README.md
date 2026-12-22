@@ -1,8 +1,10 @@
 # ChatGPT for Void Linux
 
-Build a local XBPS package from [OpenAI’s Linux desktop preview](https://learn.chatgpt.com/docs/linux/linux-app). Launch ChatGPT from your desktop menu, check for updates from the terminal, and remove it with XBPS.
+[Install](#install) · [Update or remove](#manage-the-app) · [How verification works](#verification-and-troubleshooting) · [Report a bug](https://github.com/pieterj8/chatgpt-void/issues/new)
 
-**Unofficial community packaging for x86_64 glibc.** Void is outside OpenAI’s supported distributions. This project leaves runit alone. It does not support musl or ARM, and feature availability depends on OpenAI’s Linux build.
+Keep Void and runit. This unofficial Bash tool turns [OpenAI’s Linux desktop preview](https://learn.chatgpt.com/docs/linux/linux-app) into a local XBPS package. It checks OpenAI’s signature and download hashes before unpacking the app.
+
+**Requires Void Linux on x86_64 with glibc.** Run `xbps-uhelper arch` first. The supported output is `x86_64`. The builder excludes musl and ARM. OpenAI does not officially support Void, and available features depend on its Linux build.
 
 ## Install
 
@@ -62,6 +64,10 @@ If verification fails, check your clock and retry later. Repository updates can 
 ## Test a change
 
 Run `bash tests/check.sh` as a regular user with the prerequisites installed on Void. It fetches live metadata, exercises upgrade and downgrade decisions, simulates a database failure, and checks rejection of corrupt metadata and downloads. It also checks temporary file cleanup. For a full package test, run `bash chatgpt-void --build` and inspect the printed directory with `xbps-query -R --repository=/path/to/printed/repo -f chatgpt-void`.
+
+## Help test desktop integration
+
+Tried it on Void? [Open an issue](https://github.com/pieterj8/chatgpt-void/issues/new) if the launcher, updates or sign-in links behave unexpectedly. Include your desktop environment, Wayland or X11 session, and the output of `xbps-query -p pkgver chatgpt-void`. Describe what you expected and what happened. Keep sign-in URLs and private logs out of public issues.
 
 ## License
 
