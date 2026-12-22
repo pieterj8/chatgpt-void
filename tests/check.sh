@@ -3,7 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 bash -n chatgpt-void
-./chatgpt-void --help | grep -q -- '--build'
+help=$(./chatgpt-void --help)
+[[ $help == *--build* ]]
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 export HOME=$tmp PATH="$tmp:$PATH"
@@ -17,25 +18,43 @@ set -eu
 case "${!#}" in
   */InRelease) cp "$HOME/fixtures/InRelease" InRelease ;;
   */Packages) cp "$HOME/fixtures/Packages" Packages ;;
-  *) echo 'Unexpected download' >&2; exit 2 ;;
+  *.deb) echo corrupt > app.deb ;;
+  *) exit 1 ;;
 esac
 STUB
-printf '%s\n' '#!/bin/sh' 'echo "${TEST_VERSION:-}"' > "$tmp/xbps-query"
+cat > "$tmp/xbps-query" <<'STUB'
+#!/bin/sh
+if [ -n "${TEST_ERROR:-}" ]; then exit "$TEST_ERROR"; fi
+[ -n "${TEST_VERSION:-}" ] || exit 2
+echo "$TEST_VERSION"
+STUB
 chmod +x "$tmp/curl" "$tmp/xbps-query"
-output=$(./chatgpt-void --check)
-version=${output##*Available: }
-[[ $version == chatgpt-void-*_1 ]]
-TEST_VERSION="$version" ./chatgpt-void | grep -F 'No newer release'
-TEST_VERSION=chatgpt-void-999999.0.0_1 ./chatgpt-void | grep -F 'No newer release'
 reject() {
-  if ./chatgpt-void --check > "$tmp/log" 2>&1; then
-    echo 'Accepted modified metadata' >&2
+  local expected=$1
+  shift
+  if ./chatgpt-void "$@" > "$tmp/log" 2>&1; then
+    echo "Expected failure containing $expected" >&2
     exit 1
   fi
-  grep -F "$1" "$tmp/log"
+  grep -F "$expected" "$tmp/log" >/dev/null || { cat "$tmp/log" >&2; exit 1; }
 }
+unset TEST_VERSION TEST_ERROR
+reject 'Usage:' --invalid
+reject 'Usage:' ''
+reject 'Expected at most one option' --check extra
+output=$(./chatgpt-void --check)
+version=${output##*Available: }
+[[ $version =~ ^chatgpt-void-[0-9.]+_[0-9]+$ ]]
+TEST_VERSION="$version" ./chatgpt-void | grep -F 'No newer release'
+TEST_VERSION=chatgpt-void-999999.0.0_1 ./chatgpt-void | grep -F 'No newer release'
+TEST_ERROR=13 reject 'Cannot query installed package' --check
+TEST_VERSION=invalid reject 'Unexpected installed package version' --check
+TEST_VERSION=chatgpt-void-1.0.0_1 reject 'app.deb: FAILED' install
+TEST_VERSION="${version%_*}_1" reject 'app.deb: FAILED' install
+reject 'app.deb: FAILED' --build
 echo altered >> "$tmp/fixtures/Packages"
-reject 'Packages: FAILED'
+reject 'Packages: FAILED' --check
 sed -i 's/^Codename: stable/Codename: altered/' "$tmp/fixtures/InRelease"
-reject 'Repository signature verification failed'
+reject 'Repository signature verification failed' --check
+[[ -z $(find "$tmp/.cache/chatgpt-xbps" -mindepth 1 -print -quit) ]]
 echo "All checks passed for $version"

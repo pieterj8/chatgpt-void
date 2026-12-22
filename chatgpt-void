@@ -4,7 +4,7 @@
 set -euo pipefail
 export LC_ALL=C
 die() { echo "$*" >&2; exit 1; }
-mode=${1:-install}
+mode=${1-install}
 (( $# <= 1 )) || die "Expected at most one option."
 if [[ $mode == --help || $mode == -h ]]; then
   echo "Usage: $0 [install|--check|--build]"
@@ -17,6 +17,7 @@ for cmd in xbps-uhelper xbps-query xbps-create xbps-rindex curl ar xz tar gpg sh
   command -v "$cmd" >/dev/null || die "Missing $cmd. Install prerequisites: sudo xbps-install -S gnupg curl binutils tar xz"
 done
 [[ $(xbps-uhelper arch) == x86_64 ]] || die 'Only x86_64 glibc is supported.'
+[[ ${HOME:-} == /* ]] || die 'HOME must be an absolute path.'
 self=$(realpath "$0")
 cache="$HOME/.cache/chatgpt-xbps"
 mkdir -p "$cache"
@@ -68,17 +69,32 @@ version=$(field Version)
 file=$(field Filename)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $(field Architecture) == amd64 && $file == "pool/main/c/chatgpt/chatgpt_${version}_amd64.deb" ]] || die 'Unexpected upstream package format.'
 pkg=chatgpt-void
-target="${pkg}-${version}_1"
-current=$(xbps-query -p pkgver "$pkg" 2>/dev/null || true)
+revision=2
+target="${pkg}-${version}_${revision}"
+if current=$(xbps-query -p pkgver "$pkg"); then
+  [[ $current =~ ^chatgpt-void-[0-9]+([.][0-9]+)*_[0-9]+$ ]] ||
+    die 'Unexpected installed package version.'
+else
+  # XBPS returns ENOENT for a package that is not installed.
+  rc=$?
+  (( rc == 2 )) || die "Cannot query installed package (XBPS exit $rc)."
+  current=
+fi
 echo "Installed via XBPS: ${current:-none}. Available: $target"
 if [[ $mode != --build && -n $current ]]; then
   rc=0
-  xbps-uhelper cmpver "${version}_1" "${current#chatgpt-void-}" || rc=$?
-  if (( rc != 1 )); then echo 'No newer release. Leaving installed package alone.'; exit 0; fi
+  xbps-uhelper cmpver "${version}_${revision}" "${current#chatgpt-void-}" || rc=$?
+  case $rc in
+    1) ;; # The candidate is newer.
+    0|255) echo 'No newer release. Leaving installed package alone.'; exit 0 ;;
+    *) die "Cannot compare versions (XBPS exit $rc)." ;;
+  esac
 fi
 [[ $mode != --check ]] || exit 0
 fetch "$file" app.deb
 verify "$(field SHA256)" app.deb
+# Keep the enclosing temporary directory private while producing system-readable files.
+umask 022
 mkdir stage repo
 ar p app.deb data.tar.xz | tar -xJf - -C stage ./usr/lib/chatgpt ./usr/share/pixmaps/chatgpt.png ./usr/share/doc/chatgpt
 [[ -x stage/usr/lib/chatgpt/ChatGPT && -x stage/usr/lib/chatgpt/codex-launcher ]] || die 'Unexpected app layout.'
@@ -91,10 +107,19 @@ Name=ChatGPT
 Type=Application
 Exec=/usr/bin/chatgpt %U
 Icon=chatgpt
-Categories=Utility;Development;
+Categories=Utility;
 MimeType=x-scheme-handler/codex;
 DESKTOP
-deps='glibc gtk+3 nss nspr alsa-lib libcups libgbm libGL libX11 libXcomposite libXdamage libXext libXfixes libXrandr libxcb libxkbcommon tpm2-tss libnotify libusb libssl3 libstdc++ libgcc dbus-libs expat eudev-libudev xdg-utils gnupg curl binutils tar xz bash'
+# XBPS runs these hooks relative to the target root, including offline installs.
+cat > stage/INSTALL <<'HOOK'
+#!/bin/sh
+if [ "$1" = post ]; then
+  ./usr/libexec/xbps-triggers/update-desktopdb run post-install "$2" "$3" "$4" "$5"
+fi
+HOOK
+sed 's/post-install/post-remove/' stage/INSTALL > stage/REMOVE
+chmod 755 stage/INSTALL stage/REMOVE
+deps='desktop-file-utils xbps-triggers glibc gtk+3 nss nspr alsa-lib libcups libgbm libGL libX11 libXcomposite libXdamage libXext libXfixes libXrandr libxcb libxkbcommon tpm2-tss libnotify libusb libssl3 libstdc++ libgcc dbus-libs expat eudev-libudev xdg-utils gnupg curl binutils tar xz bash'
 cd repo
 xbps-create -q -A x86_64 -n "$target" -s 'ChatGPT desktop preview (unofficial Void repack)' \
   -H https://chatgpt.com/ -l Proprietary -D "${deps// />=0 }>=0" "$work/stage"
@@ -112,8 +137,11 @@ else die 'Use --build, then install from the printed repository as root.'; fi
 "$admin" xbps-install -R "$PWD" "$target"
 [[ $(xbps-query -p pkgver "$pkg") == "$target" ]] || die 'Package installation did not complete.'
 entry="$HOME/.local/share/applications/chatgpt-void.desktop"
-if [[ -f $entry && ! -L $entry && ! -e $entry.backup ]] && grep -Fxq "Exec=\"$HOME/.local/opt/chatgpt-void/codex-launcher\" %U" "$entry"; then
+if [[ -f $entry && ! -L $entry && ! -e $entry.backup && ! -L $entry.backup ]] && grep -Fxq "Exec=\"$HOME/.local/opt/chatgpt-void/codex-launcher\" %U" "$entry"; then
   mv -n "$entry" "$entry.backup"
   echo "Saved previous launcher as $entry.backup"
+  update-desktop-database "$(dirname "$entry")" || echo 'Could not refresh user desktop cache.' >&2
+elif [[ -e $entry || -L $entry ]]; then
+  echo "A local launcher may override the package. Check $entry" >&2
 fi
 echo 'Start with chatgpt. Run chatgpt-update for future releases.'

@@ -6,7 +6,7 @@ Build a local XBPS package from [OpenAI’s Linux desktop preview](https://learn
 
 ## Install
 
-Allow about 4 GiB of free space for the download, build and installation. Close ChatGPT. Clone this repository, review the script and run it as your regular user.
+Allow at least 5 GiB of free space for the download, build and installation. Close ChatGPT. Clone this repository, review the script and run it as your regular user.
 
 ```sh
 sudo xbps-install -S git bash gnupg curl binutils tar xz
@@ -31,6 +31,18 @@ The builder uses sudo or doas only for the final XBPS transaction. Check the pac
 
 Updates are manual. The builder does not register a permanent repository or schedule a background job. A normal `xbps-install -Su` will not fetch new ChatGPT builds. The installed updater uses the copy of the script packaged with the app. For changes to the builder itself, review the latest source and run it from the checkout. If the app version is unchanged, use `--build` and reinstall with `sudo xbps-install -f -R /path/to/printed/repo chatgpt-void`.
 
+### Upgrading from package revision `_1`
+
+The original updater checks OpenAI releases only. To get the desktop registration and error handling fixes, run these commands once in your existing Git checkout as your regular user.
+
+```sh
+git pull --ff-only
+bash chatgpt-void --check
+bash chatgpt-void
+```
+
+With the same upstream app version, XBPS should offer an upgrade from `_1` to `_2`. The update also refreshes the desktop database used for `codex://` links. If another application already handles these links, check your desktop’s preferred applications.
+
 ## Moving from the standalone installer
 
 After a successful installation, the builder backs up the earlier standalone launcher when its command matches and no backup exists. It keeps the old files in `~/.local/opt/chatgpt-void`. To switch back, remove the XBPS package, then restore the shortcut if the backup exists.
@@ -38,6 +50,7 @@ After a successful installation, the builder backs up the earlier standalone lau
 ```sh
 cd ~/.local/share/applications
 mv -n chatgpt-void.desktop.backup chatgpt-void.desktop
+update-desktop-database .
 ```
 
 ## Verification and troubleshooting
@@ -48,7 +61,7 @@ If verification fails, check your clock and retry later. Repository updates can 
 
 ## Test a change
 
-Run `bash tests/check.sh` as a regular user with the prerequisites installed on Void. It fetches live metadata, checks the current and newer installed-version cases, and confirms that altered metadata fails verification. For a full package test, run `bash chatgpt-void --build` and inspect the printed directory with `xbps-query -R --repository=/path/to/printed/repo -f chatgpt-void`.
+Run `bash tests/check.sh` as a regular user with the prerequisites installed on Void. It fetches live metadata, exercises upgrade and downgrade decisions, simulates a database failure, and checks rejection of corrupt metadata and downloads. It also checks temporary file cleanup. For a full package test, run `bash chatgpt-void --build` and inspect the printed directory with `xbps-query -R --repository=/path/to/printed/repo -f chatgpt-void`.
 
 ## License
 
