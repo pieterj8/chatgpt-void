@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# Unofficial local XBPS builder for OpenAI ChatGPT. Run as your desktop user.
+# Default: install/update. --check: metadata only. --build: save local repo.
+set -euo pipefail
+export LC_ALL=C
+die() { echo "$*" >&2; exit 1; }
+mode=${1:-install}
+(( $# <= 1 )) || die "Expected at most one option."
+if [[ $mode == --help || $mode == -h ]]; then
+  echo "Usage: $0 [install|--check|--build]"
+  echo "Default: install or update. --check reads metadata only. --build creates a local repository."
+  exit 0
+fi
+case $mode in install|--check|--build) ;; *) die "Usage: $0 [--check|--build]" ;; esac
+(( EUID != 0 )) || die "Run as your regular user. Only xbps-install needs root."
+for cmd in xbps-uhelper xbps-query xbps-create xbps-rindex curl ar xz tar gpg sha256sum; do
+  command -v "$cmd" >/dev/null || die "Missing $cmd. Install prerequisites: sudo xbps-install -S gnupg curl binutils tar xz"
+done
+[[ $(xbps-uhelper arch) == x86_64 ]] || die 'Only x86_64 glibc is supported.'
+self=$(realpath "$0")
+cache="$HOME/.cache/chatgpt-xbps"
+mkdir -p "$cache"
+work=$(mktemp -d "$cache/build.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+mkdir -m700 keys
+base=https://persistent.oaistatic.com/codex-app-prod/linux/deb
+fetch() { curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 2 -o "$2" "$base/$1"; }
+verify() {
+  [[ $1 =~ ^[0-9a-f]{64}$ ]] || die "Invalid checksum for $2"
+  printf '%s  %s\n' "$1" "$2" | sha256sum -c -
+}
+# OpenAI Codex Linux Repository key from the verified 26.1218.42203 package
+base64 -d > keys/repo.gpg <<'KEY'
+mQINBGpypFUBEACi1Vvzq9pIpA6lj7chbqELuxJtVuzUzxrasa6ZU0yF4yhq7jf83YkJRHwbezBK
+eQyzJ5lkX0EhXS8aXxUhMAm3PFpAlwcInfKzmV7atJwvaxIw6RmdGYe9fBWKjTN/SmPIjtyxrTzn
+ZY97+TfD1AeGZpLaJ8fsnhrC+HkiN2TACiTocgpehFiP0OWK7mWZeTWnY2scpIYXP1Ro7nQv4Kac
+mY4JacTQ7m/HM0Qej/3olhuEv2CwlMVWw57/oHhmTllfLDQOogFQyIVqaaR98y/Eu6cAabSfcsqA
+AZ2A8vfHYD27z28JvLO2PZEJd5ThlnX4Zqv0eIpZdBj//8Sl/MSqTshFZ1NDsRoqwdqw284X5Mpn
+OJ4k4Sc2Se8tJxt/nCeibH3dJ504Fb1X/mnOqhCAQ6pVJz4RB5HRlFPSkxVPyag1v1m/7T4vie+O
+R4eqFQNz6mudrOoMmeVIfyL5fbe4cOr4fk/FyvEE2xMgkFatPqXn7vM9og+zremPCfwRAFpBPyX7
+4VowFY7llcdaj/w8K5T8PzM14Hb3E4ZKizMluKmTvTq9WE1/eSQJLLQqXD5VmtmdUaC/VyE/1ZlI
+xcA1LWqvEQ327UXREvX/nHsrkKrl956WjzkiHFUTsD1NJ0dMfs+csOt8Furb5jZj+HsMmCm9jLdf
+z5b/4WKLPbvxIwARAQABtBZDb2RleCBMaW51eCBSZXBvc2l0b3J5iQJOBBMBCgA4FiEEO/oOSui4
+zBai2bpoSjtKVmxGYOQFAmpypFUCGwMFCwkIBwIGFQoJCAsCBBYCAwECHgECF4AACgkQSjtKVmxG
+YOSuXA/+Pmz3sIDoUUZtwIeUmWzuIU7mW3cCcyG4VAHGHG+CLHtzqzKHK6dEaAt7QP3ivz1Zg1KJ
++V6Il4UZATUWQKmYVyqGpDuD9RWpTepDzO5ZLbfaAgks86mVq2L+nwf6GbF12G2NY1ad5aAr57yL
+Z5hDAo6F3mhbFL2ilgnRBlF1S2vYn6Dei1txB7Il33HZAN/3cljwDhu+g2Cg9xuuexX8ZBMNIcjj
+10hJzgQ7YvO2SqhuzF0dF4B2rMm93Ga+WoSAaMtcsUTC3t/zjE4rAf2b0OCWtnyq/JXcazvI3Por
+gUuq4hOChLrrOrzaBay+RPIapAPw3mn6auegqQ8J4edJ2yVyeChKC6lofbxg7nLtVRFA/inHxs9u
+8vndyTF4cwfsl9lN8mMBpAYv0/1NQjY1T34WR2uFnYfiIRMuOUv8isGwjrutbBwg8kbuJFTq1MuP
+ReGzpejpBdwqwEhVunnPColdkhscFyq0zGUt8Nf203c8R/HHD89N5fLCKuUrZsJ0u91G+wO72yPi
+lxhsiCNnOyKJpKmiayS4KKoKXdjiQhk/TWVvAWVtzIbf+k5uKIdBAqv21wTrmxPm17GXPIiATrft
+9ZofRqPgBKBWHlZqfZ6cJ1qiE3iFSrg6CUkPF3ugeHbwrcbrFJ1o6OJPFCn5+H5zzlTRIZ/isRKA
+aOxe5po=
+KEY
+fetch dists/stable/InRelease InRelease
+gpg --no-options --homedir "$work/keys" --batch --no-default-keyring \
+  --keyring "$work/keys/repo.gpg" --status-fd 3 --decrypt InRelease > Release 3> status 2> gpg.log || { cat gpg.log >&2; die 'Repository signature verification failed.'; }
+grep -qF '[GNUPG:] VALIDSIG 3BFA0E4AE8B8CC16A2D9BA684A3B4A566C4660E4 ' status || die 'Unexpected signing key.'
+if grep -Eq '^\[GNUPG:\] (BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG)' status; then die 'Invalid signature.'; fi
+index=main/binary-amd64/Packages
+fetch "dists/stable/$index" Packages
+verify "$(awk -v path="$index" '$1=="SHA256:" {ok=1; next} /^[^ ]/ {ok=0} ok && $3==path {print $1}' Release)" Packages
+awk -v RS='' '/^Package: chatgpt\n/ {print}' Packages > record
+field() { awk -v key="$1:" '$1==key {print $2}' record; }
+version=$(field Version)
+file=$(field Filename)
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $(field Architecture) == amd64 && $file == "pool/main/c/chatgpt/chatgpt_${version}_amd64.deb" ]] || die 'Unexpected upstream package format.'
+pkg=chatgpt-void
+target="${pkg}-${version}_1"
+current=$(xbps-query -p pkgver "$pkg" 2>/dev/null || true)
+echo "Installed via XBPS: ${current:-none}. Available: $target"
+if [[ $mode != --build && -n $current ]]; then
+  rc=0
+  xbps-uhelper cmpver "${version}_1" "${current#chatgpt-void-}" || rc=$?
+  if (( rc != 1 )); then echo 'No newer release. Leaving installed package alone.'; exit 0; fi
+fi
+[[ $mode != --check ]] || exit 0
+fetch "$file" app.deb
+verify "$(field SHA256)" app.deb
+mkdir stage repo
+ar p app.deb data.tar.xz | tar -xJf - -C stage ./usr/lib/chatgpt ./usr/share/pixmaps/chatgpt.png ./usr/share/doc/chatgpt
+[[ -x stage/usr/lib/chatgpt/ChatGPT && -x stage/usr/lib/chatgpt/codex-launcher ]] || die 'Unexpected app layout.'
+install -Dm755 "$self" stage/usr/bin/chatgpt-update
+ln -s ../lib/chatgpt/codex-launcher stage/usr/bin/chatgpt
+mkdir -p stage/usr/share/applications
+cat > stage/usr/share/applications/chatgpt-void.desktop <<'DESKTOP'
+[Desktop Entry]
+Name=ChatGPT
+Type=Application
+Exec=/usr/bin/chatgpt %U
+Icon=chatgpt
+Categories=Utility;Development;
+MimeType=x-scheme-handler/codex;
+DESKTOP
+deps='glibc gtk+3 nss nspr alsa-lib libcups libgbm libGL libX11 libXcomposite libXdamage libXext libXfixes libXrandr libxcb libxkbcommon tpm2-tss libnotify libusb libssl3 libstdc++ libgcc dbus-libs expat eudev-libudev xdg-utils gnupg curl binutils tar xz bash'
+cd repo
+xbps-create -q -A x86_64 -n "$target" -s 'ChatGPT desktop preview (unofficial Void repack)' \
+  -H https://chatgpt.com/ -l Proprietary -D "${deps// />=0 }>=0" "$work/stage"
+xbps-rindex -a "$target.x86_64.xbps"
+if [[ $mode == --build ]]; then
+  out=$(mktemp -d "$cache/repo.XXXXXXXX")
+  mv ./* "$out/"
+  echo "Local XBPS repository: $out"
+  exit 0
+fi
+echo 'Quit ChatGPT before confirming the XBPS transaction.'
+if command -v sudo >/dev/null; then admin=sudo
+elif command -v doas >/dev/null; then admin=doas
+else die 'Use --build, then install from the printed repository as root.'; fi
+"$admin" xbps-install -R "$PWD" "$target"
+[[ $(xbps-query -p pkgver "$pkg") == "$target" ]] || die 'Package installation did not complete.'
+entry="$HOME/.local/share/applications/chatgpt-void.desktop"
+if [[ -f $entry && ! -L $entry && ! -e $entry.backup ]] && grep -Fxq "Exec=\"$HOME/.local/opt/chatgpt-void/codex-launcher\" %U" "$entry"; then
+  mv -n "$entry" "$entry.backup"
+  echo "Saved previous launcher as $entry.backup"
+fi
+echo 'Start with chatgpt. Run chatgpt-update for future releases.'
