@@ -1,0 +1,5 @@
+*.xbps
+*.deb
+*-repodata
+*.log
+.env
